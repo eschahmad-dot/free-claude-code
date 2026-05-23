@@ -30,6 +30,9 @@ _RUNTIME_EXTRAS = {
     "log_raw_cli_diagnostics": False,
     "log_messaging_error_details": False,
     "configured_chat_model_refs": lambda: (),
+    "structured_trace_sink": "default",
+    "otlp_exporter_endpoint": None,
+    "otlp_exporter_service_name": "free-claude-code",
 }
 
 
@@ -65,6 +68,53 @@ def test_warn_if_process_auth_token_skips_explicit_dotenv_config():
 
 
 @pytest.mark.asyncio
+async def test_runtime_startup_wires_structured_trace_from_settings(tmp_path):
+    """``AppRuntime.startup`` installs :func:`api.trace_sink.apply_structured_trace_settings`."""
+    import api.runtime as api_runtime_mod
+    from core import observability
+    from core.trace import trace_event
+
+    settings = _app_settings(
+        messaging_platform="none",
+        telegram_bot_token=None,
+        allowed_telegram_user_id=None,
+        discord_bot_token=None,
+        allowed_discord_channels=None,
+        allowed_dir=str(tmp_path / "workspace"),
+        claude_workspace=str(tmp_path / "data"),
+        host="127.0.0.1",
+        port=9099,
+        structured_trace_sink="noop",
+    )
+    runtime = api_runtime_mod.AppRuntime(
+        app=FastAPI(), settings=cast(Settings, settings)
+    )
+    prior_sink = MagicMock()
+    observability.set_trace_dispatch(prior_sink)
+    prior_sink.reset_mock()
+    try:
+        with (
+            patch.object(
+                ProviderRegistry, "validate_configured_models", new=AsyncMock()
+            ),
+            patch.object(ProviderRegistry, "start_model_list_refresh"),
+            patch.object(ProviderRegistry, "cleanup", new=AsyncMock()),
+            patch(
+                "messaging.bootstrap.create_messaging_platform",
+                return_value=None,
+            ),
+            patch.object(
+                api_runtime_mod.logging, "getLogger", return_value=MagicMock()
+            ),
+        ):
+            await runtime.startup()
+        trace_event(stage="ingress", event="probe.ev", source="test")
+        prior_sink.assert_not_called()
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_runtime_startup_logs_admin_url_without_printed_server_banner(tmp_path):
     import api.runtime as api_runtime_mod
 
@@ -94,7 +144,7 @@ async def test_runtime_startup_logs_admin_url_without_printed_server_banner(tmp_
         patch.object(ProviderRegistry, "start_model_list_refresh"),
         patch.object(ProviderRegistry, "cleanup", new=AsyncMock()),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=None,
         ),
     ):
@@ -309,11 +359,11 @@ def test_app_lifespan_sets_state_and_cleans_up(tmp_path, messaging_enabled):
         patch.object(api_app_mod, "get_settings", return_value=settings),
         patch.object(ProviderRegistry, "cleanup", new=registry_cleanup),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=fake_platform if messaging_enabled else None,
         ) as create_platform,
-        patch("messaging.session.SessionStore", return_value=session_store),
-        patch("cli.manager.CLISessionManager", return_value=cli_manager),
+        patch("api.messaging_startup.SessionStore", return_value=session_store),
+        patch("api.messaging_startup.CLISessionManager", return_value=cli_manager),
         patch(
             "messaging.trees.queue_manager.TreeQueueManager.from_dict",
             return_value=fake_queue,
@@ -379,11 +429,11 @@ def test_app_lifespan_cleanup_continues_if_platform_stop_raises(tmp_path):
         patch.object(api_app_mod, "get_settings", return_value=settings),
         patch.object(ProviderRegistry, "cleanup", new=registry_cleanup),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=fake_platform,
         ),
-        patch("messaging.session.SessionStore", return_value=session_store),
-        patch("cli.manager.CLISessionManager", return_value=cli_manager),
+        patch("api.messaging_startup.SessionStore", return_value=session_store),
+        patch("api.messaging_startup.CLISessionManager", return_value=cli_manager),
         TestClient(app),
     ):
         pass
@@ -421,7 +471,7 @@ async def test_runtime_startup_validation_failure_does_not_block_server(tmp_path
         patch.object(ProviderRegistry, "cleanup", new=cleanup),
         patch.object(api_runtime_mod.logger, "warning") as log_warning,
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=None,
         ) as create_platform,
     ):
@@ -507,7 +557,7 @@ def test_app_lifespan_messaging_import_error_no_crash(tmp_path, caplog):
         patch.object(api_app_mod, "get_settings", return_value=settings),
         patch.object(ProviderRegistry, "cleanup", new=registry_cleanup),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             side_effect=ImportError("discord not installed"),
         ),
         TestClient(app),
@@ -556,11 +606,11 @@ def test_app_lifespan_platform_start_exception_cleanup_still_runs(tmp_path):
         patch.object(api_app_mod, "get_settings", return_value=settings),
         patch.object(ProviderRegistry, "cleanup", new=registry_cleanup),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=fake_platform,
         ),
-        patch("messaging.session.SessionStore", return_value=session_store),
-        patch("cli.manager.CLISessionManager", return_value=cli_manager),
+        patch("api.messaging_startup.SessionStore", return_value=session_store),
+        patch("api.messaging_startup.CLISessionManager", return_value=cli_manager),
         TestClient(app),
     ):
         pass
@@ -607,11 +657,11 @@ def test_app_lifespan_flush_pending_save_exception_warning_only(tmp_path):
         patch.object(api_app_mod, "get_settings", return_value=settings),
         patch.object(ProviderRegistry, "cleanup", new=registry_cleanup),
         patch(
-            "messaging.platforms.factory.create_messaging_platform",
+            "messaging.bootstrap.create_messaging_platform",
             return_value=fake_platform,
         ),
-        patch("messaging.session.SessionStore", return_value=session_store),
-        patch("cli.manager.CLISessionManager", return_value=cli_manager),
+        patch("api.messaging_startup.SessionStore", return_value=session_store),
+        patch("api.messaging_startup.CLISessionManager", return_value=cli_manager),
         TestClient(app),
     ):
         pass

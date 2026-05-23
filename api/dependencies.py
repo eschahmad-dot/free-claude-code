@@ -1,11 +1,23 @@
-"""Dependency injection for FastAPI."""
+"""Dependency injection for FastAPI.
+
+Production HTTP handlers must resolve upstream models through
+:class:`~providers.registry.ProviderRegistry` owned by :class:`~api.runtime.AppRuntime`
+via :func:`resolve_provider` and an explicit ``Starlette`` app instance.
+
+:func:`get_process_cached_provider` / :func:`get_process_cached_provider_for_type`
+intentionally target the small :class:`~api.provider_process_cache`-backed fallback
+for scripts, smoke harnesses, and unit tests — they must not appear in modules like
+``api.routes`` or ``api.services``.
+"""
 
 import secrets
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, Request
 from loguru import logger
 from starlette.applications import Starlette
 
+import api.provider_process_cache as _process_cache
+from config.provider_catalog import PROVIDER_CATALOG
 from config.settings import Settings
 from config.settings import get_settings as _get_settings
 from core.anthropic import get_user_facing_error_message
@@ -15,12 +27,28 @@ from providers.exceptions import (
     ServiceUnavailableError,
     UnknownProviderTypeError,
 )
-from providers.registry import PROVIDER_DESCRIPTORS, ProviderRegistry
+from providers.registry import ProviderRegistry
 
-# Process-level cache: only for :func:`get_provider_for_type` / :func:`get_provider`
-# when there is no ``Request``/``app`` (unit tests, scripts). HTTP handlers must pass
-# ``app`` to :func:`resolve_provider` so the app-scoped registry is used.
-_providers: dict[str, BaseProvider] = {}
+from .ingress_errors import (
+    GatewayInvalidProxyApiKey,
+    GatewayMissingProxyApiKey,
+    ProviderResolutionAuthFailure,
+)
+
+# Process-level provider cache: :mod:`api.provider_process_cache`.
+
+_process_registry: ProviderRegistry | None = None
+_process_providers_dict_id: int | None = None
+
+
+def _process_scope_registry() -> ProviderRegistry:
+    """Registry view over ``PROCESS_PROVIDERS``; rebuilds if the dict is rebound."""
+    global _process_registry, _process_providers_dict_id
+    pid = id(_process_cache.PROCESS_PROVIDERS)
+    if _process_registry is None or _process_providers_dict_id != pid:
+        _process_registry = ProviderRegistry(_process_cache.PROCESS_PROVIDERS)
+        _process_providers_dict_id = pid
+    return _process_registry
 
 
 def get_settings() -> Settings:
@@ -38,11 +66,13 @@ def resolve_provider(
 
     When ``app`` is not ``None``, the app-owned :attr:`app.state.provider_registry`
     must exist (installed by :class:`~api.runtime.AppRuntime` during startup).
+    After a healthy startup :attr:`app.state.claude_proxy_runtime` refers to that
+    same runtime so admin flows can rotate the registry consistently.
     Callers that construct a bare ``FastAPI`` without lifespan must set
     ``app.state.provider_registry`` explicitly.
 
-    When ``app`` is ``None`` (no HTTP context), uses the process-level
-    :data:`_providers` cache only.
+    When ``app`` is ``None`` (no HTTP context), uses
+    :data:`api.provider_process_cache.PROCESS_PROVIDERS` only.
     """
     if app is not None:
         reg = getattr(app.state, "provider_registry", None)
@@ -52,7 +82,7 @@ def resolve_provider(
                 "or assign app.state.provider_registry for test apps."
             )
         return _resolve_with_registry(reg, provider_type, settings)
-    return _resolve_with_registry(ProviderRegistry(_providers), provider_type, settings)
+    return _resolve_with_registry(_process_scope_registry(), provider_type, settings)
 
 
 def _resolve_with_registry(
@@ -65,12 +95,12 @@ def _resolve_with_registry(
         # Provider :class:`~providers.exceptions.AuthenticationError` messages are
         # curated configuration hints (env var names, docs links), not upstream noise.
         detail = str(e).strip() or get_user_facing_error_message(e)
-        raise HTTPException(status_code=503, detail=detail) from e
+        raise ProviderResolutionAuthFailure(detail) from e
     except UnknownProviderTypeError:
         logger.error(
             "Unknown provider_type: '{}'. Supported: {}",
             provider_type,
-            ", ".join(f"'{key}'" for key in PROVIDER_DESCRIPTORS),
+            ", ".join(f"'{key}'" for key in PROVIDER_CATALOG),
         )
         raise
     if should_log_init:
@@ -78,7 +108,7 @@ def _resolve_with_registry(
     return provider
 
 
-def get_provider_for_type(provider_type: str) -> BaseProvider:
+def get_process_cached_provider_for_type(provider_type: str) -> BaseProvider:
     """Get or create a provider in the process-level cache (no ``app``/Request).
 
     HTTP route handlers should call :func:`resolve_provider` with the active
@@ -107,7 +137,7 @@ def require_api_key(
         or request.headers.get("anthropic-auth-token")
     )
     if not header:
-        raise HTTPException(status_code=401, detail="Missing API key")
+        raise GatewayMissingProxyApiKey()
 
     # Support both raw key in X-API-Key and Bearer token in Authorization
     token = header
@@ -123,22 +153,25 @@ def require_api_key(
     if not secrets.compare_digest(
         token.encode("utf-8"), anthropic_auth_token.encode("utf-8")
     ):
-        raise HTTPException(status_code=401, detail="Invalid API key")
+        raise GatewayInvalidProxyApiKey()
 
 
-def get_provider() -> BaseProvider:
+def get_process_cached_provider() -> BaseProvider:
     """Get or create the default provider (``MODEL`` / ``provider_type``).
 
     Process-cache helper for scripts, unit tests, and non-FastAPI callers. HTTP
     handlers must use :func:`resolve_provider` with :attr:`request.app` so the
     app-scoped :class:`~providers.registry.ProviderRegistry` is used.
     """
-    return get_provider_for_type(get_settings().provider_type)
+    return get_process_cached_provider_for_type(get_settings().provider_type)
 
 
 async def cleanup_provider():
-    """Cleanup all provider resources."""
-    global _providers
-    await ProviderRegistry(_providers).cleanup()
-    _providers = {}
-    logger.debug("Provider cleanup completed")
+    """Cleanup process-level cached providers (:mod:`api.provider_process_cache`).
+
+    Does not dispose :attr:`Starlette.state.provider_registry` — use that registry's
+    :meth:`~providers.registry.ProviderRegistry.cleanup` instead (handled on
+    server shutdown and admin reload).
+    """
+    await _process_cache.cleanup_process_providers()
+    logger.debug("Process-level provider cleanup completed")

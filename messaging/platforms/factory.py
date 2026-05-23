@@ -6,11 +6,11 @@ To add a new platform (e.g. Discord, Slack):
 2. Add a case to create_messaging_platform() below
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 from loguru import logger
+
+from messaging.voice_backend import TranscriptionBackend
 
 from .base import MessagingPlatform
 
@@ -28,10 +28,12 @@ class MessagingPlatformOptions:
     whisper_device: str = "cpu"
     hf_token: str = ""
     nvidia_nim_api_key: str = ""
+    nim_transcription_backend: TranscriptionBackend | None = None
     messaging_rate_limit: int = 1
     messaging_rate_window: float = 1.0
     log_raw_messaging_content: bool = False
     log_api_error_tracebacks: bool = False
+    log_messaging_error_details: bool = False
 
 
 def create_messaging_platform(
@@ -58,6 +60,13 @@ def create_messaging_platform(
             logger.info("No Telegram bot token configured, skipping platform setup")
             return None
 
+        nim_backend = opts.nim_transcription_backend
+        if nim_backend is None:
+            raise TypeError(
+                "MessagingPlatformOptions.nim_transcription_backend is required for "
+                "Telegram/Discord. Construct it at the composition root (AppRuntime)."
+            )
+
         from .telegram import TelegramPlatform
 
         return TelegramPlatform(
@@ -68,10 +77,12 @@ def create_messaging_platform(
             whisper_device=opts.whisper_device,
             hf_token=opts.hf_token,
             nvidia_nim_api_key=opts.nvidia_nim_api_key,
+            nim_backend=nim_backend,
             messaging_rate_limit=opts.messaging_rate_limit,
             messaging_rate_window=opts.messaging_rate_window,
             log_raw_messaging_content=opts.log_raw_messaging_content,
             log_api_error_tracebacks=opts.log_api_error_tracebacks,
+            log_messaging_error_details=opts.log_messaging_error_details,
         )
 
     if platform_type == "discord":
@@ -79,6 +90,13 @@ def create_messaging_platform(
         if not bot_token:
             logger.info("No Discord bot token configured, skipping platform setup")
             return None
+
+        nim_backend = opts.nim_transcription_backend
+        if nim_backend is None:
+            raise TypeError(
+                "MessagingPlatformOptions.nim_transcription_backend is required for "
+                "Telegram/Discord. Construct it at the composition root (AppRuntime)."
+            )
 
         from .discord import DiscordPlatform
 
@@ -90,10 +108,12 @@ def create_messaging_platform(
             whisper_device=opts.whisper_device,
             hf_token=opts.hf_token,
             nvidia_nim_api_key=opts.nvidia_nim_api_key,
+            nim_backend=nim_backend,
             messaging_rate_limit=opts.messaging_rate_limit,
             messaging_rate_window=opts.messaging_rate_window,
             log_raw_messaging_content=opts.log_raw_messaging_content,
             log_api_error_tracebacks=opts.log_api_error_tracebacks,
+            log_messaging_error_details=opts.log_messaging_error_details,
         )
 
     logger.warning(

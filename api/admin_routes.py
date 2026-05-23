@@ -1,7 +1,5 @@
 """Local admin UI routes and APIs."""
 
-from __future__ import annotations
-
 import inspect
 import ipaddress
 from pathlib import Path
@@ -13,8 +11,9 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from config.settings import Settings
+from config.settings import Settings, reload_settings
 from config.settings import get_settings as get_cached_settings
+from providers.rate_limit import GlobalRateLimiter
 from providers.registry import ProviderRegistry
 
 from .admin_config import (
@@ -25,6 +24,8 @@ from .admin_config import (
     write_managed_env,
 )
 from .admin_urls import local_admin_url
+from .dependencies import cleanup_provider
+from .runtime import AppRuntime
 
 router = APIRouter()
 
@@ -73,6 +74,17 @@ def require_loopback_admin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Admin UI is local-only")
 
 
+def _install_app_provider_registry(
+    request: Request, registry: ProviderRegistry, *, settings: Settings
+) -> None:
+    """Keep :class:`~api.runtime.AppRuntime` and ``app.state`` registries aligned."""
+    runtime = getattr(request.app.state, "claude_proxy_runtime", None)
+    if isinstance(runtime, AppRuntime):
+        runtime.replace_provider_registry(registry, settings=settings)
+    else:
+        request.app.state.provider_registry = registry
+
+
 def _asset_response(filename: str) -> FileResponse:
     path = STATIC_DIR / filename
     if not path.is_file():
@@ -117,7 +129,7 @@ async def apply_admin_config(
     if not result["applied"]:
         return result
 
-    get_cached_settings.cache_clear()
+    reload_settings()
     restart = _restart_metadata(result["pending_fields"], request)
     result["restart"] = restart
     if restart["required"] and restart["automatic"]:
@@ -129,7 +141,11 @@ async def apply_admin_config(
     old_registry = getattr(request.app.state, "provider_registry", None)
     if isinstance(old_registry, ProviderRegistry):
         await old_registry.cleanup()
-    request.app.state.provider_registry = ProviderRegistry()
+    await cleanup_provider()
+    GlobalRateLimiter.reset_instance()
+    new_registry = ProviderRegistry()
+    settings = get_cached_settings()
+    _install_app_provider_registry(request, new_registry, settings=settings)
     request.app.state.admin_pending_fields = result["pending_fields"]
     return result
 
@@ -176,7 +192,7 @@ async def test_provider(provider_id: str, request: Request):
     registry = getattr(request.app.state, "provider_registry", None)
     if not isinstance(registry, ProviderRegistry):
         registry = ProviderRegistry()
-        request.app.state.provider_registry = registry
+        _install_app_provider_registry(request, registry, settings=settings)
     try:
         provider = registry.get(provider_id, settings)
         infos = await provider.list_model_infos()
@@ -201,7 +217,7 @@ async def refresh_models(request: Request):
     registry = getattr(request.app.state, "provider_registry", None)
     if not isinstance(registry, ProviderRegistry):
         registry = ProviderRegistry()
-        request.app.state.provider_registry = registry
+        _install_app_provider_registry(request, registry, settings=settings)
     await registry.refresh_model_list_cache(settings)
     return {
         "cached_models": {

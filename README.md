@@ -394,6 +394,41 @@ Important pieces:
 
 ## Development
 
+### Release notes (recent)
+
+**2.1.0**
+
+- **`NIM_ENABLE_THINKING`** / **`ENABLE_THINKING`** are ignored—they no longer block **`Settings`** construction. Configure reasoning with **`ENABLE_MODEL_THINKING`**, **`ENABLE_OPUS_THINKING`**, **`ENABLE_SONNET_THINKING`**, and **`ENABLE_HAIKU_THINKING`**.
+- Catalog lookups use **`PROVIDER_CATALOG`** from **`config.provider_catalog`** (the old **`providers.registry.PROVIDER_DESCRIPTORS`** alias is removed).
+
+### Smoke installs (not in wheel)
+
+Install dev tooling focused on **`smoke/`** with **`uv sync --group dev --group smoke`**. **`smoke/`** remains outside Hatch **`packages`**; PRs touching **`smoke/**`** also trigger optional **`smoke-touch`** CI (**`.github/workflows/smoke-touch.yml`**) unless you omit it from required checks.
+
+### Architecture (composition)
+
+- **Entry points:** packaged **`fcc-server`** / **`fcc-claude`** (see `cli/entrypoints.py`) load the FastAPI ASGI stack; **`server.py`** is the uvicorn-compatible shim exporting `create_asgi_app()`.
+- **`api.runtime.AppRuntime`** is the lifespan owner: attaches `provider_registry` to **`request.app.state`**, starts optional Telegram/Discord via [`bootstrap_optional_messaging_platform`](api/messaging_voice.py) (injects **`NvidiaNimTranscriptionBackend`** into [`messaging/bootstrap.py`](messaging/bootstrap.py)'s **`create_optional_messaging_platform`**), restores tree sessions, and coordinates shutdown cleanup.
+- **Living map:** committed canvas [`canvases/entity-architecture-map.canvas.tsx`](canvases/entity-architecture-map.canvas.tsx) — whenever you move modules or composition wiring, refresh the canvas row titles in the **same hygiene pass** as the import contract suites below.
+- **Contracts:** layered import rules live in **`tests/contracts/test_import_boundaries.py`** and **`tests/contracts/test_architecture_contracts.py`**; keep both green on refactors.
+- **HTTP errors:** FastAPI `{detail}` for ingress/resolver auth failures vs Anthropic `{type,error}` for uncaught `ProviderError` → **`docs/architecture/api-package.md`** (section *HTTP error shapes*).
+
+### Provider resolution (HTTP vs scripts; Admin Apply)
+
+- **HTTP / ASGI routes:** Use `resolve_provider(..., app=request.app, settings=...)` from **`api.dependencies`**. The **`ProviderRegistry`** must exist on **`request.app.state.provider_registry`** after **`AppRuntime.startup`**. See [docs/architecture/layers.md — Provider resolution](docs/architecture/layers.md).
+- **Scripts, smoke, or unit tests without a Starlette app:** Use `resolve_provider(..., app=None, settings=...)` or `get_process_cached_provider*` helpers — same registry identity, backed by **`api.provider_process_cache`**. Do **not** use those cache shortcuts from **`api.routes`** / **`api.services`** when you have a live `request.app`.
+- **Admin Apply / env changes:** Call **`reload_settings()`** from **`config.settings`** so `get_settings()` cache clears, and keep **`AppRuntime`** aligned with the new registry via **`_install_app_provider_registry`** in **`api.admin_routes`** (see `apply_admin_config` / dry-run apply paths).
+- **Two rate limiters (intentionally separate):**
+  - **Provider throughput + upstream concurrency:** **`GlobalRateLimiter`** in **`providers/rate_limit.py`** (shared by OpenAI-chat and native‑Anthropic HTTP transports).
+  - **Outbound bot pacing + dedupe queue:** **`MessagingRateLimiter`** in **`messaging/limiter.py`** (Telegram / Discord sends).
+
+**Catalog provider checklist (keep contracts green):**
+
+1. Add or update **`PROVIDER_CATALOG`** in **`config/provider_catalog.py`** (transport type, credentials, and native transport fields such as **`native_stream_chunk_mode`** / **`native_messages_header_profile`**).
+2. Wire **`registry_factory`** in **`providers/registry_factories.py`** (imported via **`providers/registry.py`**) so factories stay aligned with the catalog (CI enforces parity).
+3. Extend **`tests/contracts/`** if imports or transport invariants change across layers.
+4. Refresh **`canvases/entity-architecture-map.canvas.tsx`** if composition or boundaries move.
+
 ### 1. Project Structure
 
 ```text
@@ -405,8 +440,11 @@ free-claude-code/
 ├── messaging/             # Discord/Telegram adapters, sessions, voice
 ├── cli/                   # Package entry points and Claude process management
 ├── config/                # Settings, provider catalog, logging
+├── smoke/                 # Opt-in live checks (development only; not in the PyPI wheel)
 └── tests/                 # Unit and contract tests
 ```
+
+The **`smoke/`** directory is exercised by optional live/smoke pytest markers (`-m live`, etc.). It is **not** listed under `[tool.hatch.build.targets.wheel] packages = [...]` in `pyproject.toml` — only **`api`, `cli`, `config`, `core`, `messaging`, `providers`** ship in installs. Use **`uv sync --group smoke`** (alongside **`--group dev`**) when you want the lightweight pytest stack documented for smoke work without widening the shipped wheel (`pyproject.toml` **`[dependency-groups]`**).
 
 ### 2. Run From Source
 

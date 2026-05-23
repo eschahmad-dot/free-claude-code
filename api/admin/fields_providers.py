@@ -1,0 +1,123 @@
+"""Admin fields: providers (non-catalog defaults: URLs, proxies)."""
+
+from api.admin.fields_providers_catalog import catalog_credential_field_specs
+from api.admin.manifest_types import ConfigFieldSpec
+
+_STATIC_FIELDS: tuple[ConfigFieldSpec, ...] = (
+    ConfigFieldSpec(
+        "LM_STUDIO_BASE_URL",
+        "LM Studio Base URL",
+        "providers",
+        settings_attr="lm_studio_base_url",
+        default="http://localhost:1234/v1",
+    ),
+    ConfigFieldSpec(
+        "LLAMACPP_BASE_URL",
+        "llama.cpp Base URL",
+        "providers",
+        settings_attr="llamacpp_base_url",
+        default="http://localhost:8080/v1",
+    ),
+    ConfigFieldSpec(
+        "OLLAMA_BASE_URL",
+        "Ollama Base URL",
+        "providers",
+        settings_attr="ollama_base_url",
+        default="http://localhost:11434",
+    ),
+    ConfigFieldSpec(
+        "NVIDIA_NIM_PROXY",
+        "NVIDIA NIM Proxy",
+        "providers",
+        "secret",
+        settings_attr="nvidia_nim_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "OPENROUTER_PROXY",
+        "OpenRouter Proxy",
+        "providers",
+        "secret",
+        settings_attr="open_router_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "LMSTUDIO_PROXY",
+        "LM Studio Proxy",
+        "providers",
+        "secret",
+        settings_attr="lmstudio_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "LLAMACPP_PROXY",
+        "llama.cpp Proxy",
+        "providers",
+        "secret",
+        settings_attr="llamacpp_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "KIMI_PROXY",
+        "Kimi Proxy",
+        "providers",
+        "secret",
+        settings_attr="kimi_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "WAFER_PROXY",
+        "Wafer Proxy",
+        "providers",
+        "secret",
+        settings_attr="wafer_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "OPENCODE_PROXY",
+        "OpenCode Zen Proxy",
+        "providers",
+        "secret",
+        settings_attr="opencode_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "OPENCODE_GO_PROXY",
+        "OpenCode Go Proxy",
+        "providers",
+        "secret",
+        settings_attr="opencode_go_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "ZAI_PROXY",
+        "Z.ai Proxy",
+        "providers",
+        "secret",
+        settings_attr="zai_proxy",
+        secret=True,
+        advanced=True,
+    ),
+    ConfigFieldSpec(
+        "FIREWORKS_PROXY",
+        "Fireworks Proxy",
+        "providers",
+        "secret",
+        settings_attr="fireworks_proxy",
+        secret=True,
+        advanced=True,
+    ),
+)
+
+FIELDS: tuple[ConfigFieldSpec, ...] = (
+    *catalog_credential_field_specs(),
+    *_STATIC_FIELDS,
+)

@@ -227,7 +227,7 @@ async def test_handle_message_reply_with_tree_but_no_parent_treated_as_new():
     mock_queue.create_tree = AsyncMock(
         return_value=MagicMock(root_id="root", to_dict=MagicMock(return_value={"t": 1}))
     )
-    mock_queue.register_node = MagicMock()
+    mock_queue.register_node = AsyncMock()
     mock_queue.enqueue = AsyncMock(return_value=False)
     handler.replace_tree_queue(mock_queue)
 
@@ -286,7 +286,9 @@ async def test_update_ui_handles_transcript_render_exception():
     )
     node = MessageNode(node_id="n1", incoming=incoming, status_message_id="s1")
 
-    with patch.object(handler, "_create_transcript_and_render_ctx") as mock_create:
+    with patch.object(
+        handler._node_processor, "_create_transcript_and_render_ctx"
+    ) as mock_create:
         transcript = MagicMock()
         transcript.render = MagicMock(side_effect=ValueError("render failed"))
         render_ctx = MagicMock()
@@ -315,7 +317,7 @@ async def test_handle_message_incoming_text_none_safe():
     mock_queue.create_tree = AsyncMock(
         return_value=MagicMock(root_id="root", to_dict=MagicMock(return_value={"t": 1}))
     )
-    mock_queue.register_node = MagicMock()
+    mock_queue.register_node = AsyncMock()
     mock_queue.enqueue = AsyncMock(return_value=True)
     handler.replace_tree_queue(mock_queue)
 

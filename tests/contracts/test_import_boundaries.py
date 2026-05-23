@@ -1,19 +1,21 @@
-"""Package import contract tests (static AST; dynamic ``importlib`` loads are not scanned)."""
-
-from __future__ import annotations
+"""Package import contract tests (plus targeted messaging scans for runtime ``importlib`` loads)."""
 
 import ast
 from pathlib import Path
 
 # `api` may only import this narrow ``providers`` surface (see AGENTS.md).
+# NVIDIA NIM ASR shim for messaging is constrained to [`api.messaging_voice`](../../api/messaging_voice.py).
+_NIM_TRANSCRIPTION_BACKEND = "providers.nvidia_nim.transcription_backend"
 _API_ALLOWED_PROVIDER_MODULES = frozenset(
     {
         "providers",
         "providers.base",
         "providers.exceptions",
         "providers.registry",
+        "providers.rate_limit",
     }
 )
+_ALLOWED_NIM_TRANSCRIPTION_BACKEND_PATHS = frozenset({"api/messaging_voice.py"})
 
 
 def test_api_and_messaging_do_not_import_provider_common() -> None:
@@ -56,10 +58,9 @@ def test_core_does_not_import_product_packages() -> None:
 
 def test_provider_catalog_is_single_source_for_supported_ids() -> None:
     from config.provider_catalog import PROVIDER_CATALOG, SUPPORTED_PROVIDER_IDS
-    from providers.registry import PROVIDER_DESCRIPTORS, PROVIDER_FACTORIES
+    from providers.registry import PROVIDER_FACTORIES
 
     assert tuple(PROVIDER_CATALOG.keys()) == SUPPORTED_PROVIDER_IDS
-    assert PROVIDER_DESCRIPTORS is PROVIDER_CATALOG
     assert set(SUPPORTED_PROVIDER_IDS) == set(PROVIDER_FACTORIES)
 
 
@@ -80,11 +81,12 @@ def test_config_does_not_import_non_config_packages() -> None:
     assert offenders == []
 
 
-_MESSAGING_ALLOWED_PROVIDER_MODULES = frozenset({"providers.nvidia_nim.voice"})
-
-
 def test_messaging_does_not_import_disallowed_modules() -> None:
-    """Messaging is wired by ``api.runtime``; narrow provider imports only for NIM voice ASR."""
+    """Messaging is wired by ``api.runtime``; it must not depend on ``api``/``cli``.
+
+    It must not import ``providers.*`` adapters (inject ``TranscriptionBackend`` from ``api``
+    composition roots).
+    """
     repo_root = Path(__file__).resolve().parents[2]
     offenders: list[str] = []
     for path in (repo_root / "messaging").rglob("*.py"):
@@ -98,12 +100,8 @@ def test_messaging_does_not_import_disallowed_modules() -> None:
                 or imported.startswith("cli.")
                 or imported == "smoke"
                 or imported.startswith("smoke.")
+                or imported.startswith("providers.")
             ):
-                rel = path.relative_to(repo_root)
-                offenders.append(f"{rel}: {imported}")
-            elif imported.startswith("providers."):
-                if imported in _MESSAGING_ALLOWED_PROVIDER_MODULES:
-                    continue
                 rel = path.relative_to(repo_root)
                 offenders.append(f"{rel}: {imported}")
 
@@ -115,14 +113,36 @@ def test_api_may_only_import_narrow_provider_facade() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     offenders: list[str] = []
     for path in (repo_root / "api").rglob("*.py"):
+        rel = path.relative_to(repo_root)
+        rel_posix = rel.as_posix()
         for imported in _imports_from(path, repo_root):
             if imported is None or not imported.startswith("providers"):
+                continue
+            if imported == _NIM_TRANSCRIPTION_BACKEND:
+                if rel_posix in _ALLOWED_NIM_TRANSCRIPTION_BACKEND_PATHS:
+                    continue
+                offenders.append(f"{rel}: {imported}")
                 continue
             if imported in _API_ALLOWED_PROVIDER_MODULES:
                 continue
             if imported.startswith("providers."):
-                rel = path.relative_to(repo_root)
                 offenders.append(f"{rel}: {imported}")
+    assert sorted(offenders) == []
+
+
+def test_cli_may_only_import_narrow_api_surface() -> None:
+    """CLI must not deepen coupling beyond ``create_app``/ASGI façade helpers."""
+    repo_root = Path(__file__).resolve().parents[2]
+    allowed_exact = frozenset({"api.app", "api.admin_urls"})
+    offenders: list[str] = []
+    for path in (repo_root / "cli").rglob("*.py"):
+        for imported in _imports_from(path, repo_root):
+            if imported is None or not imported.startswith("api."):
+                continue
+            if imported in allowed_exact:
+                continue
+            rel = path.relative_to(repo_root)
+            offenders.append(f"{rel}: {imported}")
     assert sorted(offenders) == []
 
 

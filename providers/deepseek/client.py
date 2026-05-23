@@ -1,7 +1,5 @@
 """DeepSeek provider implementation (native Anthropic-compatible Messages)."""
 
-from __future__ import annotations
-
 from typing import Any
 
 import httpx
@@ -9,6 +7,7 @@ import httpx
 from providers.anthropic_messages import AnthropicMessagesTransport
 from providers.base import ProviderConfig
 from providers.defaults import DEEPSEEK_ANTHROPIC_DEFAULT_BASE
+from providers.native_messages_support import oauth_bearer_model_list_headers
 
 from .request import build_request_body
 
@@ -31,13 +30,6 @@ class DeepSeekProvider(AnthropicMessagesTransport):
             thinking_enabled=self._is_thinking_enabled(request, thinking_enabled),
         )
 
-    def _request_headers(self) -> dict[str, str]:
-        return {
-            "Accept": "text/event-stream",
-            "Content-Type": "application/json",
-            "x-api-key": self._api_key,
-        }
-
     async def _send_model_list_request(self) -> httpx.Response:
         """DeepSeek lists models from the OpenAI-format root, not /anthropic."""
         url = str(
@@ -48,4 +40,4 @@ class DeepSeekProvider(AnthropicMessagesTransport):
         return await self._client.get(url, headers=self._model_list_headers())
 
     def _model_list_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._api_key}"}
+        return oauth_bearer_model_list_headers(self._api_key)

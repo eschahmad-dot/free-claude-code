@@ -4,8 +4,6 @@ Extracted from ClaudeMessageHandler to keep handler.py focused on
 core message processing logic.
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -271,5 +269,6 @@ async def handle_clear_command(
         TreeQueueManager(
             queue_update_callback=handler.update_queue_positions,
             node_started_callback=handler.mark_node_processing,
+            log_messaging_error_details=handler._log_messaging_error_details,
         )
     )

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "free-claude-code"
-version = "2.0.0"
+version = "2.1.0"
 description = "Middleware between Claude Code CLI (Anthropic API) and NVIDIA NIM"
 readme = "README.md"
 requires-python = ">=3.14.0"
@@ -42,6 +42,11 @@ voice_local = [
     "accelerate>=1.13.0",
     "librosa>=0.10.0",
 ]
+observability = [
+    "opentelemetry-api>=1.28.0",
+    "opentelemetry-sdk>=1.28.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.28.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["api", "cli", "config", "core", "messaging", "providers"]
@@ -68,6 +73,11 @@ dev = [
     "pytest-cov>=7.1.0",
     "ty>=0.0.38",
     "ruff>=0.15.14",
+    "pytest-xdist>=3.8.0",
+]
+smoke = [
+    "pytest>=9.0.3",
+    "pytest-asyncio>=1.3.0",
     "pytest-xdist>=3.8.0",
 ]
 
@@ -117,6 +127,7 @@ markers = [
     "voice: voice transcription checks",
     "contract: deterministic feature contract checks",
     "smoke_target(name): route a smoke test behind FCC_SMOKE_TARGETS",
+    "native_sse_matrix: native Anthropic SSE line vs event chunk framing replay doubles",
 ]
 
 [tool.ty.environment]
@@ -125,4 +136,16 @@ python-version = "3.14"
 [tool.ty.analysis]
 # Optional voice_local extra: torch, transformers, librosa for local whisper transcription
 # Optional voice extra: nvidia-riva-client for nvidia_nim transcription provider
-allowed-unresolved-imports = ["torch", "transformers", "librosa", "riva.client"]
+# Optional observability extra: lazy OTLP imports in api/telemetry_otlp.py
+allowed-unresolved-imports = [
+    "torch",
+    "transformers",
+    "librosa",
+    "riva.client",
+    "opentelemetry",
+    "opentelemetry.trace",
+    "opentelemetry.sdk.trace",
+    "opentelemetry.sdk.trace.export",
+    "opentelemetry.sdk.resources",
+    "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+]

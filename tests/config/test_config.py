@@ -22,6 +22,31 @@ class TestSettings:
         settings = Settings()
         assert settings is not None
 
+    def test_mixin_fields_registered_on_settings(self):
+        from config.settings import Settings
+
+        for name in (
+            "open_router_api_key",
+            "messaging_platform",
+            "nim",
+            "voice_note_enabled",
+            "anthropic_auth_token",
+        ):
+            assert name in Settings.model_fields
+
+    def test_reload_settings_refreshes_from_env(self, monkeypatch):
+        from config.settings import Settings, get_settings, reload_settings
+
+        get_settings.cache_clear()
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("MODEL", "nvidia_nim/first/models")
+        s1 = get_settings()
+        assert s1.model == "nvidia_nim/first/models"
+        monkeypatch.setenv("MODEL", "nvidia_nim/second/models")
+        s2 = reload_settings()
+        assert s2.model == "nvidia_nim/second/models"
+        assert get_settings() is s2
+
     def test_default_values(self, monkeypatch):
         """Test default values are set and have correct types."""
         from config.settings import Settings
@@ -45,6 +70,98 @@ class TestSettings:
         assert settings.log_raw_sse_events is False
         assert settings.debug_platform_edits is False
         assert settings.debug_subagent_stack is False
+        assert settings.structured_trace_sink == "default"
+
+    def test_web_fetch_bundle_reflects_flat_settings(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("ENABLE_WEB_SERVER_TOOLS", "true")
+        monkeypatch.setenv("WEB_FETCH_ALLOWED_SCHEMES", "http,Https")
+        monkeypatch.setenv("WEB_FETCH_ALLOW_PRIVATE_NETWORKS", "true")
+
+        settings = Settings()
+        bundle = settings.web_fetch_bundle
+
+        assert bundle.enable_web_server_tools is settings.enable_web_server_tools
+        assert bundle.web_fetch_allow_private_networks is (
+            settings.web_fetch_allow_private_networks
+        )
+        assert bundle.web_fetch_allowed_schemes == "http,https"
+        assert settings.web_fetch_allowed_scheme_set() == frozenset({"http", "https"})
+
+    def test_observability_bundle_reflects_flat_settings(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("LOG_RAW_API_PAYLOADS", "true")
+        monkeypatch.setenv("LOG_RAW_CLI_DIAGNOSTICS", "true")
+        monkeypatch.setenv("DEBUG_SUBAGENT_STACK", "true")
+        monkeypatch.setenv("STRUCTURED_TRACE_SINK", "noop")
+
+        settings = Settings()
+        bundle = settings.observability_bundle
+
+        assert bundle.log_raw_api_payloads is settings.log_raw_api_payloads
+        assert bundle.log_raw_cli_diagnostics is settings.log_raw_cli_diagnostics
+        assert bundle.debug_subagent_stack is settings.debug_subagent_stack
+        assert bundle.log_raw_sse_events is settings.log_raw_sse_events
+        assert bundle.structured_trace_sink == "noop"
+        assert bundle.structured_trace_sink is settings.structured_trace_sink
+
+    def test_structured_trace_otlp_requires_exporter_endpoint(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("STRUCTURED_TRACE_SINK", "otlp_http")
+        monkeypatch.delenv("FCC_OTLP_EXPORTER_ENDPOINT", raising=False)
+
+        with pytest.raises(ValidationError):
+            Settings()
+
+    def test_observability_bundle_reflects_otlp_fields(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("STRUCTURED_TRACE_SINK", "otlp_http")
+        monkeypatch.setenv(
+            "FCC_OTLP_EXPORTER_ENDPOINT", "https://collector/x/v1/traces"
+        )
+        monkeypatch.setenv("FCC_OTLP_SERVICE_NAME", "unit-test-service")
+
+        settings = Settings()
+        bundle = settings.observability_bundle
+        assert bundle.structured_trace_sink == "otlp_http"
+        assert bundle.otlp_exporter_endpoint == settings.otlp_exporter_endpoint
+        assert bundle.otlp_exporter_service_name == settings.otlp_exporter_service_name
+
+    def test_model_bot_and_admin_bundles_mirror_flat_settings(self, monkeypatch):
+        from config.settings import Settings
+
+        monkeypatch.setitem(Settings.model_config, "env_file", ())
+        monkeypatch.setenv("MODEL", "nvidia_nim/demo/model-x")
+        monkeypatch.setenv("MODEL_OPUS", "open_router/foo/bar")
+        monkeypatch.setenv("ENABLE_MODEL_THINKING", "false")
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "secret-token")
+        monkeypatch.setenv("VOICE_NOTE_ENABLED", "false")
+        monkeypatch.setenv("FAST_PREFIX_DETECTION", "false")
+        monkeypatch.setenv("ENABLE_NETWORK_PROBE_MOCK", "false")
+
+        settings = Settings()
+        routing = settings.model_routing_bundle
+        assert routing.model == settings.model
+        assert routing.model_opus == settings.model_opus
+        assert routing.enable_model_thinking is settings.enable_model_thinking
+
+        bot = settings.bot_bundle
+        assert bot.telegram_bot_token == settings.telegram_bot_token
+        assert bot.voice_note_enabled is settings.voice_note_enabled
+
+        admin_opts = settings.admin_optimization_bundle
+        assert admin_opts.fast_prefix_detection is settings.fast_prefix_detection
+        assert (
+            admin_opts.enable_network_probe_mock is settings.enable_network_probe_mock
+        )
 
     def test_default_claude_workspace_uses_fcc_home(self, monkeypatch, tmp_path):
         """Unset CLAUDE_WORKSPACE stores agent data under ~/.fcc."""
@@ -350,21 +467,21 @@ class TestSettings:
         assert settings.anthropic_auth_token == "server-token"
         assert settings.uses_process_anthropic_auth_token() is False
 
-    def test_removed_nim_enable_thinking_raises(self, monkeypatch):
-        """NIM_ENABLE_THINKING now fails fast with a migration message."""
+    def test_obsolete_env_thinking_vars_do_not_raise(self, monkeypatch):
+        """NIM_ENABLE_THINKING no longer rejects startup."""
+
         from config.settings import Settings
 
         monkeypatch.setenv("NIM_ENABLE_THINKING", "false")
-        with pytest.raises(ValidationError, match="ENABLE_MODEL_THINKING"):
-            Settings()
+        assert Settings()
 
-    def test_removed_enable_thinking_raises(self, monkeypatch):
-        """ENABLE_THINKING now fails fast with a migration message."""
+    def test_obsolete_enable_thinking_var_does_not_raise(self, monkeypatch):
+        """ENABLE_THINKING no longer rejects startup."""
+
         from config.settings import Settings
 
         monkeypatch.setenv("ENABLE_THINKING", "false")
-        with pytest.raises(ValidationError, match="ENABLE_MODEL_THINKING"):
-            Settings()
+        assert Settings()
 
 
 # --- NimSettings Validation Tests ---

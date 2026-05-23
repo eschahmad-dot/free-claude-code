@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pathlib import Path
 from unittest.mock import patch
 
@@ -426,6 +424,16 @@ def test_admin_local_provider_status_reports_reachable(monkeypatch, tmp_path):
     assert response.status_code == 200
     providers = response.json()["providers"]
     assert {provider["status"] for provider in providers} == {"reachable"}
+
+
+def test_admin_persistence_re_exports_split_modules() -> None:
+    import api.admin_env_read as read_mod
+    import api.admin_env_write as write_mod
+    import api.admin_persistence as facade
+
+    assert facade.load_config_response is read_mod.load_config_response
+    assert facade.write_managed_env is write_mod.write_managed_env
+    assert facade.render_env_file is write_mod.render_env_file
 
 
 def test_admin_launch_url_uses_loopback_for_wildcard_host():
