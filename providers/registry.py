@@ -50,6 +50,12 @@ def _create_deepseek(config: ProviderConfig, _settings: Settings) -> BaseProvide
     return DeepSeekProvider(config)
 
 
+def _create_mistral(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.mistral import MistralProvider
+
+    return MistralProvider(config)
+
+
 def _create_lmstudio(config: ProviderConfig, _settings: Settings) -> BaseProvider:
     from providers.lmstudio import LMStudioProvider
 
@@ -104,6 +110,24 @@ def _create_fireworks(config: ProviderConfig, _settings: Settings) -> BaseProvid
     return FireworksProvider(config)
 
 
+def _create_gemini(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.gemini import GeminiProvider
+
+    return GeminiProvider(config)
+
+
+def _create_groq(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.groq import GroqProvider
+
+    return GroqProvider(config)
+
+
+def _create_cerebras(config: ProviderConfig, _settings: Settings) -> BaseProvider:
+    from providers.cerebras import CerebrasProvider
+
+    return CerebrasProvider(config)
+
+
 def _create_openai(config: ProviderConfig, _settings: Settings) -> BaseProvider:
     from providers.openai import OpenAIProvider
 
@@ -113,6 +137,7 @@ def _create_openai(config: ProviderConfig, _settings: Settings) -> BaseProvider:
 PROVIDER_FACTORIES: dict[str, ProviderFactory] = {
     "nvidia_nim": _create_nvidia_nim,
     "open_router": _create_open_router,
+    "mistral": _create_mistral,
     "deepseek": _create_deepseek,
     "lmstudio": _create_lmstudio,
     "llamacpp": _create_llamacpp,
@@ -123,6 +148,9 @@ PROVIDER_FACTORIES: dict[str, ProviderFactory] = {
     "opencode_go": _create_opencode_go,
     "zai": _create_zai,
     "fireworks": _create_fireworks,
+    "gemini": _create_gemini,
+    "groq": _create_groq,
+    "cerebras": _create_cerebras,
     "openai": _create_openai,
 }
 

@@ -35,7 +35,7 @@ ProviderGetter = Callable[[str], BaseProvider]
 
 # Providers that use ``/chat/completions`` + Anthropic-to-OpenAI conversion (not native Messages).
 _OPENAI_CHAT_UPSTREAM_IDS = frozenset(
-    {"nvidia_nim", "opencode", "opencode_go", "openai", "zai"}
+    {"nvidia_nim", "opencode", "opencode_go", "openai"}
 )
 
 
